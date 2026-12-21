@@ -47,25 +47,29 @@ public sealed class BatteryOptimizationDisabledPermissioner : IBatteryOptimizati
         if (await Has(cancellationToken).ConfigureAwait(false))
             return true;
 #if ANDROID
-        return await AndroidSettingsRequest.Run(async () =>
-        {
-            if (await Has(cancellationToken).ConfigureAwait(false))
-                return true;
-            return await MainThread.InvokeOnMainThreadAsync(async () =>
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!OperatingSystem.IsAndroidVersionAtLeast(23))
-                    return true;
-                using var intent = new Intent(directExemption ? Settings.ActionRequestIgnoreBatteryOptimizations : Settings.ActionIgnoreBatteryOptimizationSettings);
-                if (directExemption)
-                    intent.SetData(Android.Net.Uri.Parse("package:" + Android.App.Application.Context.PackageName));
-                if (!await AndroidSettingsRequest.Open(intent, cancellationToken).ConfigureAwait(false))
-                    return false;
-                return await Has(cancellationToken).ConfigureAwait(false);
-            }).ConfigureAwait(false);
-        }, cancellationToken).ConfigureAwait(false);
+        using var lease = await AndroidSettingsRequest.Gate.Acquire(cancellationToken).ConfigureAwait(false);
+        if (await Has(cancellationToken).ConfigureAwait(false))
+            return true;
+
+        return await Prompt(directExemption, cancellationToken).ConfigureAwait(false);
 #else
         return false;
 #endif
     }
+
+#if ANDROID
+    private Task<bool> Prompt(bool directExemption, CancellationToken cancellationToken) =>
+        MainThread.InvokeOnMainThreadAsync(async () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!OperatingSystem.IsAndroidVersionAtLeast(23))
+                return true;
+            using var intent = new Intent(directExemption ? Settings.ActionRequestIgnoreBatteryOptimizations : Settings.ActionIgnoreBatteryOptimizationSettings);
+            if (directExemption)
+                intent.SetData(Android.Net.Uri.Parse("package:" + Android.App.Application.Context.PackageName));
+            if (!await AndroidSettingsRequest.Open(intent, cancellationToken).ConfigureAwait(false))
+                return false;
+            return await Has(cancellationToken).ConfigureAwait(false);
+        });
+#endif
 }
